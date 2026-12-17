@@ -93,8 +93,37 @@ export async function getLeaderboard() {
   return rankedTeams.map((team, index) => ({ ...team, rank: index + 1 }));
 }
 
-export async function suggestWorkouts(_userEmail: string) {
-  return Workout.find().limit(1).lean();
+export async function suggestWorkouts(userEmail: string) {
+  const user = await User.findOne({ email: userEmail.trim().toLowerCase() }).lean();
+  if (!user) {
+    throw Object.assign(new Error('User not found'), { status: 404 });
+  }
+
+  const recentActivities = await Activity.find({ user: user._id })
+    .sort({ occurredAt: -1 })
+    .limit(5)
+    .select('type')
+    .lean();
+  const workouts = await Workout.find().lean();
+  const goalFocus = user.fitnessGoal?.trim().toLowerCase();
+  const recentFocuses = recentActivities.map(({ type }) => type.trim().toLowerCase());
+  const preferredFocus = [
+    ...(goalFocus ? [goalFocus] : []),
+    ...recentFocuses.filter((focus) => focus !== goalFocus),
+  ];
+  const matchedFocus = preferredFocus.find((focus) =>
+    workouts.some((workout) => workout.focus.trim().toLowerCase() === focus),
+  );
+  if (!matchedFocus) {
+    return [];
+  }
+
+  const reason = goalFocus === matchedFocus
+    ? `Recommended to support your ${user.fitnessGoal} fitness goal${recentActivities[0] ? ` and recent ${recentActivities[0].type} activity` : ''}.`
+    : `Recommended based on your recent ${recentActivities.find(({ type }) => type.trim().toLowerCase() === matchedFocus)?.type} activity.`;
+  return workouts
+    .filter((workout) => workout.focus.trim().toLowerCase() === matchedFocus)
+    .map((workout) => ({ ...workout, reason }));
 }
 
 export { User };
